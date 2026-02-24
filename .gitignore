@@ -1,1 +1,5 @@
 node_modules
+# crypto monitor runtime artifacts
+crypto_monitor/__pycache__/
+crypto_monitor/monitor/__pycache__/
+crypto_monitor/monitor.db

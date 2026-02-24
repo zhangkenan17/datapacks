@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SPACE 监控面板</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
+    .container { max-width: 1000px; margin: 24px auto; padding: 0 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .card { background: #111827; border: 1px solid #1f2937; border-radius: 12px; padding: 14px; }
+    .title { color: #94a3b8; font-size: 13px; margin-bottom: 8px; }
+    .value { font-size: 24px; font-weight: 700; }
+    .chart { width: 100%; height: 260px; background: #020617; border-radius: 10px; border: 1px solid #1f2937; }
+    .alert-row { display: flex; gap: 10px; margin-top: 16px; }
+    input, select, button { padding: 8px 10px; border-radius: 8px; border: 1px solid #334155; background: #0b1220; color: #e2e8f0; }
+    button { background: #2563eb; border: none; cursor: pointer; }
+    ul { margin: 0; padding-left: 18px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>加密货币监控系统（当前：SPACE）</h1>
+    <div class="grid">
+      <div class="card"><div class="title">最新价格 (USD)</div><div class="value" id="price">-</div></div>
+      <div class="card"><div class="title">24h 涨跌</div><div class="value" id="change">-</div></div>
+      <div class="card"><div class="title">24h 成交量</div><div class="value" id="volume">-</div></div>
+    </div>
+
+    <h3>价格走势</h3>
+    <canvas id="chart" class="chart"></canvas>
+
+    <h3>告警规则</h3>
+    <div class="alert-row">
+      <select id="side"><option value="above">高于</option><option value="below">低于</option></select>
+      <input id="threshold" type="number" step="0.000001" placeholder="阈值价格" />
+      <button id="createAlert">创建告警</button>
+    </div>
+
+    <h3>最近告警事件</h3>
+    <div class="card"><ul id="events"></ul></div>
+  </div>
+
+  <script>
+    const symbol = 'SPACE';
+    const priceEl = document.getElementById('price');
+    const changeEl = document.getElementById('change');
+    const volumeEl = document.getElementById('volume');
+    const eventsEl = document.getElementById('events');
+    const canvas = document.getElementById('chart');
+    const ctx = canvas.getContext('2d');
+
+    function resizeCanvas() {
+      canvas.width = canvas.clientWidth * devicePixelRatio;
+      canvas.height = canvas.clientHeight * devicePixelRatio;
+      ctx.scale(devicePixelRatio, devicePixelRatio);
+    }
+
+    function drawChart(data) {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      ctx.clearRect(0, 0, w, h);
+      if (!data.length) return;
+      const prices = data.map(d => d.price);
+      const min = Math.min(...prices);
+      const max = Math.max(...prices);
+      const range = Math.max(1e-9, max - min);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      data.forEach((d, i) => {
+        const x = (i / Math.max(1, data.length - 1)) * (w - 20) + 10;
+        const y = h - 20 - ((d.price - min) / range) * (h - 40);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    async function refresh() {
+      const latestRes = await fetch(`/api/latest?symbol=${symbol}`);
+      if (latestRes.ok) {
+        const { latest } = await latestRes.json();
+        priceEl.textContent = latest.price.toFixed(6);
+        changeEl.textContent = `${(latest.change_24h ?? 0).toFixed(2)}%`;
+        volumeEl.textContent = (latest.volume_24h ?? 0).toLocaleString();
+      }
+
+      const histRes = await fetch(`/api/history?symbol=${symbol}&limit=80`);
+      if (histRes.ok) {
+        const { history } = await histRes.json();
+        drawChart(history);
+      }
+
+      const eventRes = await fetch('/api/alerts/events');
+      if (eventRes.ok) {
+        const { events } = await eventRes.json();
+        eventsEl.innerHTML = '';
+        events.forEach(e => {
+          const li = document.createElement('li');
+          li.textContent = `${new Date(e.ts * 1000).toLocaleString()} | ${e.symbol} 触发 @ ${e.trigger_price}`;
+          eventsEl.appendChild(li);
+        });
+      }
+    }
+
+    document.getElementById('createAlert').onclick = async () => {
+      const side = document.getElementById('side').value;
+      const threshold = Number(document.getElementById('threshold').value);
+      if (!threshold) return alert('请输入阈值');
+      const res = await fetch('/api/alerts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symbol, side, threshold })
+      });
+      const data = await res.json();
+      if (res.ok) alert(`创建成功，ID=${data.alert_id}`);
+      else alert(`失败: ${data.error}`);
+    };
+
+    resizeCanvas();
+    refresh();
+    setInterval(refresh, 5000);
+    window.addEventListener('resize', () => { resizeCanvas(); refresh(); });
+  </script>
+</body>
+</html>
